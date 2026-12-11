@@ -1,0 +1,1746 @@
+<!DOCTYPE html>
+<html lang="zh-TW" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iPhone 純電池續航與掉電斜率分析工具</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tesseract.js v5 (純瀏覽器端離線 OCR 引擎，不需外部 API 金鑰) -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <!-- Google Fonts: Inter & Noto Sans TC -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    },
+                    colors: {
+                        iosBg: '#09090b',
+                        iosCard: '#141417',
+                        iosCardHover: '#1c1c21',
+                        iosBorder: '#27272a',
+                        iosGreen: '#30d158',
+                        iosBlue: '#0a84ff',
+                        iosAmber: '#ff9f0a',
+                        iosRed: '#ff453a',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #09090b;
+            color: #f4f4f5;
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #141417;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #3f3f46;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #52525b;
+        }
+        .glass-panel {
+            background: rgba(20, 20, 23, 0.88);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        @keyframes pulse-border {
+            0%, 100% { border-color: rgba(48, 209, 88, 0.4); }
+            50% { border-color: rgba(48, 209, 88, 0.95); }
+        }
+        .drag-active {
+            animation: pulse-border 1.5s infinite;
+            background-color: rgba(48, 209, 88, 0.08) !important;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-iosGreen/30 selection:text-iosGreen">
+
+    <!-- 頂部導覽列 -->
+    <header class="sticky top-0 z-30 glass-panel border-b border-zinc-800/80">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20 shrink-0">
+                    <i class="fa-solid fa-battery-three-quarters text-white text-base"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="text-sm sm:text-lg font-bold tracking-tight text-white flex items-center gap-2 truncate">
+                        iPhone 純電池續航分析器
+                        <span class="hidden md:inline-block text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">離線 OCR + 像素掃描版</span>
+                    </h1>
+                    <p class="text-xs text-zinc-400 hidden sm:block truncate">純瀏覽器端解析 24 小時長條圖，自動排除綠色充電時段並計算掉電斜率</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+                <button onclick="loadDemoData()" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition flex items-center gap-1.5 border border-zinc-700/80">
+                    <i class="fa-solid fa-wand-magic-sparkles text-iosGreen"></i>
+                    <span>載入 12/4~12/10 範例</span>
+                </button>
+                <button onclick="openManualModal()" class="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium transition flex items-center gap-1.5 border border-zinc-700/80">
+                    <i class="fa-solid fa-plus text-iosBlue"></i>
+                    <span class="hidden sm:inline">手動新增區間</span>
+                    <span class="sm:hidden">手動輸入</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 全域提示訊息 Toast -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+
+    <!-- 主內容區 -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- 區塊 1：多圖批次上傳與離線解析區 -->
+        <section class="bg-iosCard rounded-2xl border border-iosBorder p-5 sm:p-6 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div>
+                    <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                        <i class="fa-solid fa-images text-iosBlue"></i>
+                        上傳 iOS「電池用量」截圖（支援一次多張批次解析）
+                    </h2>
+                    <p class="text-xs text-zinc-400 mt-0.5">
+                        可同時選取多天的「上方 24 小時長條圖截圖」與「下方 App 明細截圖」。系統會在你的手機／電腦本地端掃描長條圖像素與文字，無需網路 API。
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 self-start sm:self-auto">
+                    <span id="fileCountBadge" class="text-xs px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-400 border border-zinc-700">
+                        尚未選取圖片
+                    </span>
+                    <button id="clearFilesBtn" onclick="clearAllFiles()" class="hidden text-xs px-2.5 py-1 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition">
+                        清空全部
+                    </button>
+                </div>
+            </div>
+
+            <!-- 拖放上傳框 -->
+            <div id="dropZone" onclick="document.getElementById('fileInput').click()"
+                 class="border-2 border-dashed border-zinc-700 hover:border-zinc-500 rounded-2xl p-6 sm:p-8 text-center cursor-pointer transition-all bg-zinc-900/50 hover:bg-zinc-900/90 group">
+                <input type="file" id="fileInput" accept="image/*" multiple class="hidden" onchange="handleFileSelect(event)">
+                <div class="w-12 h-12 rounded-2xl bg-zinc-800 group-hover:bg-zinc-700/80 mx-auto flex items-center justify-center mb-3 transition">
+                    <i class="fa-solid fa-cloud-arrow-up text-xl text-iosGreen"></i>
+                </div>
+                <p class="text-sm font-medium text-zinc-200">點擊此處選取多張 iPhone 電池截圖，或直接拖曳進來</p>
+                <p class="text-xs text-zinc-500 mt-1">建議成對上傳（上方長條圖 + 下方 App 列表），系統會自動依序配對合併</p>
+            </div>
+
+            <!-- 已上傳圖片預覽列 -->
+            <div id="previewWrapper" class="hidden mt-4 space-y-4">
+                <div id="previewGrid" class="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-8 gap-3"></div>
+                
+                <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-zinc-800">
+                    <div class="text-xs text-zinc-400 flex items-center gap-2">
+                        <i class="fa-solid fa-shield-halved text-iosGreen"></i>
+                        <span>純本地端 Canvas 像素分析 + Tesseract OCR，圖片不會上傳至任何伺服器。</span>
+                    </div>
+                    <button id="analyzeBtn" onclick="startLocalBatchAnalysis()"
+                            class="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-iosGreen hover:bg-emerald-500 text-zinc-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>開始本地端批次解析</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 載入中進度條 -->
+            <div id="loadingPanel" class="hidden mt-5 p-5 rounded-2xl bg-zinc-900/95 border border-zinc-800 text-center space-y-3">
+                <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-iosGreen/10 text-iosGreen">
+                    <i class="fa-solid fa-spinner fa-spin text-xl"></i>
+                </div>
+                <div>
+                    <p id="loadingTitle" class="text-sm font-semibold text-white">正在初始化本地端 OCR 與像素掃描引擎...</p>
+                    <p id="loadingSub" class="text-xs text-zinc-400 mt-1">首次執行需載入繁體中文語料庫（約 10–15 秒），後續解析將會非常快速</p>
+                </div>
+                <div class="w-full max-w-md mx-auto bg-zinc-800 rounded-full h-2 overflow-hidden">
+                    <div id="loadingBar" class="bg-iosGreen h-full rounded-full transition-all duration-300" style="width: 10%"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 區塊 2：分析結果儀表板 -->
+        <div id="dashboardSection" class="hidden space-y-6">
+
+            <!-- 頂部操作與匯出列 -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-iosCard/60 px-4 py-3 rounded-2xl border border-iosBorder">
+                <div class="flex items-center gap-2 text-xs sm:text-sm text-zinc-300">
+                    <span class="w-2 h-2 rounded-full bg-iosGreen animate-pulse"></span>
+                    <span>已完成 <strong id="analyzedDaysCount" class="text-white">0</strong> 天的電池數據彙整（共 <strong id="analyzedSegmentsCount" class="text-iosGreen">0</strong> 段純電池灰色區間）</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="copySummaryReport()" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 border border-zinc-700 transition flex items-center gap-1.5">
+                        <i class="fa-regular fa-copy"></i>
+                        <span>複製診斷摘要</span>
+                    </button>
+                    <button onclick="exportCSV()" class="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 border border-zinc-700 transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-file-csv"></i>
+                        <span>匯出 CSV</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 4 張關鍵 KPI 總覽卡片 -->
+            <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- KPI 1: 純電池平均掉電斜率 -->
+                <div class="bg-iosCard rounded-2xl border border-iosBorder p-5 flex flex-col justify-between relative overflow-hidden">
+                    <div class="flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-medium text-zinc-400">純電池平均掉電斜率</p>
+                            <div class="flex items-baseline gap-1.5 mt-2">
+                                <span id="kpiAvgSlope" class="text-3xl font-bold text-white">--</span>
+                                <span class="text-xs text-zinc-400">% / 小時</span>
+                            </div>
+                        </div>
+                        <span id="kpiSlopeBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            評估中
+                        </span>
+                    </div>
+                    <p id="kpiSlopeDesc" class="text-xs text-zinc-400 mt-3 pt-3 border-t border-zinc-800/80">
+                        僅計算無綠色閃電的灰色純電池區間
+                    </p>
+                </div>
+
+                <!-- KPI 2: 預估滿電純電池總續航 -->
+                <div class="bg-iosCard rounded-2xl border border-iosBorder p-5 flex flex-col justify-between">
+                    <div class="flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-medium text-zinc-400">預估滿電純電池總時數</p>
+                            <div class="flex items-baseline gap-1.5 mt-2">
+                                <span id="kpiEstHours" class="text-3xl font-bold text-iosBlue">--</span>
+                                <span class="text-xs text-zinc-400">小時 (100%→0%)</span>
+                            </div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-blue-500/10 text-iosBlue flex items-center justify-center">
+                            <i class="fa-solid fa-hourglass-half"></i>
+                        </div>
+                    </div>
+                    <p id="kpiEstDesc" class="text-xs text-zinc-400 mt-3 pt-3 border-t border-zinc-800/80">
+                        依你日常混合使用強度推算之不插電總時間
+                    </p>
+                </div>
+
+                <!-- KPI 3: 日均螢幕開啟 / 關閉 -->
+                <div class="bg-iosCard rounded-2xl border border-iosBorder p-5 flex flex-col justify-between">
+                    <div class="flex items-start justify-between">
+                        <div>
+                            <p class="text-xs font-medium text-zinc-400">日均螢幕開啟 / 關閉</p>
+                            <div class="flex items-baseline gap-2 mt-2">
+                                <span id="kpiAvgScreenOn" class="text-2xl font-bold text-white">--</span>
+                                <span class="text-zinc-600">/</span>
+                                <span id="kpiAvgScreenOff" class="text-lg font-semibold text-zinc-300">--</span>
+                            </div>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center">
+                            <i class="fa-solid fa-mobile-screen"></i>
+                        </div>
+                    </div>
+                    <p id="kpiScreenDesc" class="text-xs text-zinc-400 mt-3 pt-3 border-t border-zinc-800/80">
+                        螢幕關閉時間越短，代表背景越省電
+                    </p>
+                </div>
+
+                <!-- KPI 4: 頭號吃電 / 異常警示 App -->
+                <div class="bg-iosCard rounded-2xl border border-iosBorder p-5 flex flex-col justify-between">
+                    <div class="flex items-start justify-between">
+                        <div class="min-w-0 pr-2">
+                            <p class="text-xs font-medium text-zinc-400">頭號吃電 / 異常警示 App</p>
+                            <p id="kpiTopApp" class="text-xl font-bold text-amber-400 truncate mt-2">--</p>
+                        </div>
+                        <div class="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                        </div>
+                    </div>
+                    <p id="kpiTopAppDesc" class="text-xs text-zinc-400 mt-3 pt-3 border-t border-zinc-800/80 truncate">
+                        統計跨日總佔比、背景時間與橘色警示標記
+                    </p>
+                </div>
+            </section>
+
+            <!-- 換電池 / 換新機智慧診斷建議卡 -->
+            <section id="verdictCard" class="rounded-2xl border p-5 sm:p-6 bg-gradient-to-r from-zinc-900 to-zinc-900/60 border-zinc-800">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="space-y-1.5">
+                        <div class="flex items-center gap-2">
+                            <span id="verdictTag" class="text-xs font-bold px-2.5 py-0.5 rounded-md bg-iosGreen/20 text-iosGreen">續航診斷結論</span>
+                            <h3 id="verdictTitle" class="text-base sm:text-lg font-bold text-white">正在產生診斷建議...</h3>
+                        </div>
+                        <p id="verdictBody" class="text-xs sm:text-sm text-zinc-300 leading-relaxed max-w-4xl">
+                            --
+                        </p>
+                    </div>
+                    <div class="shrink-0 flex flex-wrap gap-2">
+                        <div class="px-3.5 py-2 rounded-xl bg-zinc-950/80 border border-zinc-800 text-xs">
+                            <span class="text-zinc-400 block">建議行動優先序</span>
+                            <span id="verdictAction" class="font-semibold text-white mt-0.5 block">--</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 視覺化趨勢圖與高耗電 App 排行榜 -->
+            <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- 左欄 (7/12)：每日純電池掉電斜率趨勢圖 -->
+                <div class="lg:col-span-7 bg-iosCard rounded-2xl border border-iosBorder p-5 sm:p-6 flex flex-col justify-between">
+                    <div>
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                            <div>
+                                <h3 class="text-base font-semibold text-white">每日純電池掉電斜率趨勢 (%/小時)</h3>
+                                <p class="text-xs text-zinc-400">長條高度代表該日純電池灰色區間的平均每小時掉電百分比（越低越省電）</p>
+                            </div>
+                            <div class="flex items-center gap-3 text-[11px] text-zinc-400">
+                                <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-iosGreen inline-block"></i>正常 (&lt;8%)</span>
+                                <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-iosAmber inline-block"></i>偏快 (8-12%)</span>
+                                <span class="flex items-center gap-1"><i class="w-2.5 h-2.5 rounded-sm bg-iosRed inline-block"></i>吃緊 (&gt;12%)</span>
+                            </div>
+                        </div>
+
+                        <!-- 互動長條圖容器 -->
+                        <div id="slopeChartContainer" class="mt-4 pt-6 pb-2 px-2 bg-zinc-950/60 rounded-xl border border-zinc-800/80 min-h-[240px] flex items-end justify-around gap-2 sm:gap-4 relative overflow-x-auto">
+                        </div>
+                    </div>
+
+                    <div class="mt-4 pt-3 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                        <span>提示：點擊下方每日卡片中的「微調區間」可手動校準 OCR 數值</span>
+                        <span id="chartRangeLabel">分析區間：--</span>
+                    </div>
+                </div>
+
+                <!-- 右欄 (5/12)：跨日高耗電 & 異常警示 App 排行 -->
+                <div class="lg:col-span-5 bg-iosCard rounded-2xl border border-iosBorder p-5 sm:p-6 flex flex-col">
+                    <div class="flex items-center justify-between mb-4">
+                        <div>
+                            <h3 class="text-base font-semibold text-white">高耗電 & 異常警示 App 排行</h3>
+                            <p class="text-xs text-zinc-400">彙整所有截圖中的電量佔比、前景/背景時間與系統橘色驚嘆號</p>
+                        </div>
+                        <span class="text-xs px-2 py-1 rounded-lg bg-zinc-800 text-zinc-300">Top 排行</span>
+                    </div>
+
+                    <div id="appLeaderboard" class="space-y-3 flex-1 overflow-y-auto max-h-[320px] pr-1">
+                    </div>
+                </div>
+            </section>
+
+            <!-- 區塊 3：逐日純電池灰色區間與明細卡片 -->
+            <section class="space-y-4">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h3 class="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-layer-group text-iosGreen"></i>
+                            逐日純電池灰色區間與 App 明細
+                        </h3>
+                        <p class="text-xs text-zinc-400">已自動過濾綠色閃電充電區段，並顯示 24 小時像素掃描出的純電池灰色區間</p>
+                    </div>
+                </div>
+
+                <div id="dailyCardsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                </div>
+            </section>
+        </div>
+
+    </main>
+
+    <!-- 頁尾 -->
+    <footer class="border-t border-zinc-900 py-5 mt-10 text-center text-xs text-zinc-500">
+        iPhone 純電池續航與掉電斜率分析工具 · 離線 OCR 與像素色彩辨識版（GitHub Pages 靜態網頁適用）
+    </footer>
+
+    <!-- 手動新增 / 編輯純電池區間彈窗 -->
+    <div id="manualModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="bg-iosCard border border-zinc-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <h3 id="modalTitle" class="text-base font-bold text-white flex items-center gap-2">
+                    <i class="fa-solid fa-sliders text-iosBlue"></i>
+                    手動新增 / 校準純電池灰色區間
+                </h3>
+                <button onclick="closeManualModal()" class="text-zinc-400 hover:text-white p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <form id="manualForm" onsubmit="saveManualSegment(event)" class="space-y-4">
+                <input type="hidden" id="editDayIndex" value="-1">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-400 mb-1">日期標籤</label>
+                        <input type="text" id="mDate" required placeholder="例如：2026/12/10 (四)"
+                               class="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white focus:outline-none focus:border-iosBlue">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-400 mb-1">當日總用電量 (%)</label>
+                        <input type="number" id="mTotalUsage" min="1" max="300" value="65"
+                               class="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white focus:outline-none focus:border-iosBlue">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-400 mb-1">螢幕開啟時間 (分鐘)</label>
+                        <input type="number" id="mScreenOn" min="0" max="1440" value="300" required
+                               class="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white focus:outline-none focus:border-iosBlue">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-400 mb-1">螢幕關閉時間 (分鐘)</label>
+                        <input type="number" id="mScreenOff" min="0" max="1440" value="35" required
+                               class="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-sm text-white focus:outline-none focus:border-iosBlue">
+                    </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3">
+                    <p class="text-xs font-semibold text-iosGreen flex items-center gap-1.5">
+                        <i class="fa-solid fa-battery-half"></i>
+                        純電池灰色區間（無綠色充電閃電的時段）
+                    </p>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs text-zinc-400 mb-1">起訖時間標示</label>
+                            <input type="text" id="mSegRange" required placeholder="例如：03:00 - 14:00"
+                                   class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-white">
+                        </div>
+                        <div>
+                            <label class="block text-xs text-zinc-400 mb-1">經過小時數 (hr)</label>
+                            <input type="number" id="mSegHours" step="0.5" min="0.5" max="24" value="11" required
+                                   class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-white">
+                        </div>
+                        <div>
+                            <label class="block text-xs text-zinc-400 mb-1">起始電量 (%)</label>
+                            <input type="number" id="mSegStartPct" min="1" max="100" value="90" required
+                                   class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-white">
+                        </div>
+                        <div>
+                            <label class="block text-xs text-zinc-400 mb-1">結束電量 (%)</label>
+                            <input type="number" id="mSegEndPct" min="0" max="99" value="28" required
+                                   class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-700 text-xs text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-medium text-zinc-400 mb-1">主要耗電 App（格式：名稱 佔比%，逗號分隔）</label>
+                    <input type="text" id="mApps" placeholder="例如：Instagram 36%, LINE 13%, 傳說對決 11%"
+                           class="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs text-white focus:outline-none focus:border-iosBlue">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeManualModal()" class="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-300">
+                        取消
+                    </button>
+                    <button type="submit" class="px-5 py-2 rounded-xl bg-iosGreen hover:bg-emerald-500 text-zinc-950 text-xs font-bold">
+                        儲存並重新計算
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 全域狀態管理
+        // ==========================================
+        let uploadedFiles = []; // { id, file, name, previewUrl, imgElement }
+        let analyzedDays = [];  // 結構化的每日分析資料陣列
+
+        // ==========================================
+        // Toast 提示系統 (取代 alert)
+        // ==========================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-zinc-800 border-zinc-700 text-zinc-100',
+                success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+                warning: 'bg-amber-950/95 border-amber-500/40 text-amber-200',
+                error: 'bg-red-950/95 border-red-500/40 text-red-200'
+            };
+            const icons = {
+                info: 'fa-circle-info text-iosBlue',
+                success: 'fa-circle-check text-iosGreen',
+                warning: 'fa-triangle-exclamation text-iosAmber',
+                error: 'fa-circle-xmark text-iosRed'
+            };
+
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm transition-all duration-300 transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info} shrink-0"></i><span>${message}</span>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 4200);
+        }
+
+        // ==========================================
+        // 拖放與檔案上傳處理
+        // ==========================================
+        const dropZone = document.getElementById('dropZone');
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, e => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-active'));
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-active'));
+        });
+
+        dropZone.addEventListener('drop', e => {
+            const files = e.dataTransfer.files;
+            if (files && files.length > 0) {
+                processIncomingFiles(files);
+            }
+        });
+
+        function handleFileSelect(event) {
+            const files = event.target.files;
+            if (files && files.length > 0) {
+                processIncomingFiles(files);
+            }
+            event.target.value = '';
+        }
+
+        async function processIncomingFiles(fileList) {
+            const validFiles = Array.from(fileList).filter(f => f.type.startsWith('image/'));
+            if (validFiles.length === 0) {
+                showToast('請上傳有效的圖片檔案（JPG / PNG）', 'warning');
+                return;
+            }
+
+            // 依檔名排序（方便同日上下兩張截圖按順序配對）
+            validFiles.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+            for (const file of validFiles) {
+                try {
+                    const dataUrl = await readFileAsDataURL(file);
+                    const imgEl = await loadImageElement(dataUrl);
+                    uploadedFiles.push({
+                        id: 'img_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+                        file: file,
+                        name: file.name,
+                        previewUrl: dataUrl,
+                        imgElement: imgEl
+                    });
+                } catch (err) {
+                    console.error('讀取圖片失敗:', err);
+                }
+            }
+
+            renderPreviews();
+            showToast(`已加入 ${validFiles.length} 張截圖，可點擊「開始本地端批次解析」`, 'success');
+        }
+
+        function readFileAsDataURL(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function loadImageElement(src) {
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = reject;
+                img.src = src;
+            });
+        }
+
+        function removeFile(id) {
+            uploadedFiles = uploadedFiles.filter(item => item.id !== id);
+            renderPreviews();
+        }
+
+        function clearAllFiles() {
+            uploadedFiles = [];
+            renderPreviews();
+            showToast('已清空所有上傳截圖', 'info');
+        }
+
+        function renderPreviews() {
+            const wrapper = document.getElementById('previewWrapper');
+            const grid = document.getElementById('previewGrid');
+            const badge = document.getElementById('fileCountBadge');
+            const clearBtn = document.getElementById('clearFilesBtn');
+
+            if (uploadedFiles.length === 0) {
+                wrapper.classList.add('hidden');
+                clearBtn.classList.add('hidden');
+                badge.textContent = '尚未選取圖片';
+                badge.className = 'text-xs px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-400 border border-zinc-700';
+                return;
+            }
+
+            wrapper.classList.remove('hidden');
+            clearBtn.classList.remove('hidden');
+            badge.textContent = `已選取 ${uploadedFiles.length} 張截圖`;
+            badge.className = 'text-xs px-2.5 py-1 rounded-lg bg-iosGreen/15 text-iosGreen border border-iosGreen/30 font-medium';
+
+            grid.innerHTML = uploadedFiles.map((item, idx) => `
+                <div class="relative group rounded-xl overflow-hidden border border-zinc-700 bg-zinc-900 aspect-[9/16]">
+                    <img src="${item.previewUrl}" alt="${item.name}" class="w-full h-full object-cover">
+                    <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 opacity-90"></div>
+                    <span class="absolute top-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/70 text-zinc-200">#${idx + 1}</span>
+                    <button onclick="removeFile('${item.id}')" title="移除此圖"
+                            class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-red-500/80 hover:bg-red-500 text-white text-xs flex items-center justify-center transition">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                    <p class="absolute bottom-1.5 left-1.5 right-1.5 text-[10px] text-zinc-300 truncate">${item.name}</p>
+                </div>
+            `).join('');
+        }
+
+        // ==========================================
+        // 核心引擎 1：Canvas 24 小時長條圖像素色彩與高度掃描演算法
+        // ==========================================
+        function analyze24HourChartFromCanvas(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            const w = img.naturalWidth || img.width;
+            const h = img.naturalHeight || img.height;
+            canvas.width = w;
+            canvas.height = h;
+            ctx.drawImage(img, 0, 0, w, h);
+
+            const imgData = ctx.getImageData(0, 0, w, h).data;
+
+            // 1. 尋找 24 小時長條圖的垂直 Y 軸範圍 (0% 基準線與 100% 頂線)
+            // 在 iOS 深色模式電池截圖中，24 小時長條圖位於畫面垂直約 48% ~ 72% 之間，水平約 8% ~ 83% 之間
+            const scanXStart = Math.floor(w * 0.085);
+            const scanXEnd = Math.floor(w * 0.815);
+            const scanYStart = Math.floor(h * 0.48);
+            const scanYEnd = Math.floor(h * 0.72);
+
+            // 找出長條圖底部基準線 (barBottomY)：長條圖柱子都有明顯的亮度 (灰柱 R,G,B ~ 65-115，綠柱 G > 140)
+            let barBottomY = -1;
+            for (let y = scanYEnd; y >= scanYStart; y--) {
+                let activeBarPixels = 0;
+                for (let x = scanXStart; x <= scanXEnd; x += 2) {
+                    const idx = (y * w + x) * 4;
+                    const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+                    const isGreenBar = (g > 130 && g > r * 1.25 && g > b * 1.25);
+                    const isGreyBar = (r > 52 && g > 52 && b > 55 && Math.abs(r - g) < 18 && Math.abs(g - b) < 22);
+                    if (isGreenBar || isGreyBar) activeBarPixels++;
+                }
+                const ratio = activeBarPixels / ((scanXEnd - scanXStart) / 2);
+                if (ratio > 0.35 && ratio < 0.92) {
+                    barBottomY = y;
+                    break;
+                }
+            }
+
+            if (barBottomY === -1) {
+                return null; // 此圖可能不是上半部長條圖截圖
+            }
+
+            // 估算 100% 高度位置 (barTopY)：iOS 24 小時圖表高度通常佔螢幕總高度的約 13.2%
+            const estChartHeight = Math.round(h * 0.132);
+            const barTopY = Math.max(scanYStart, barBottomY - estChartHeight);
+
+            // 2. 將水平範圍均分為 24 根小時柱子 (00:00 ~ 23:00)
+            const totalChartWidth = scanXEnd - scanXStart;
+            const colWidth = totalChartWidth / 24;
+            const hourlyBars = [];
+
+            for (let hour = 0; hour < 24; hour++) {
+                // 取每根柱子中央 40% 寬度進行採樣，避開柱子間隙
+                const sampleX1 = Math.floor(scanXStart + hour * colWidth + colWidth * 0.3);
+                const sampleX2 = Math.floor(scanXStart + hour * colWidth + colWidth * 0.7);
+                const sampleX = Math.floor((sampleX1 + sampleX2) / 2);
+
+                let greenCount = 0;
+                let greyCount = 0;
+                let highestBarY = barBottomY;
+                let foundTop = false;
+
+                for (let y = barTopY; y <= barBottomY; y++) {
+                    const idx = (y * w + sampleX) * 4;
+                    const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
+
+                    // 排除充電綠色背景遮罩 (暗綠色 R~15, G~55, B~25)，只抓亮綠色電量柱子
+                    const isBrightGreen = (g > 135 && g > r * 1.2 && g > b * 1.2);
+                    // 灰色純電池柱子 (R,G,B 介於 58~135 之間，且明顯高於深黑背景 R,G,B~25)
+                    const isGreyBar = (!isBrightGreen && r > 56 && g > 56 && b > 60 && r < 155 && Math.abs(r - g) < 18);
+
+                    if (isBrightGreen || isGreyBar) {
+                        if (!foundTop) {
+                            highestBarY = y;
+                            foundTop = true;
+                        }
+                        if (isBrightGreen) greenCount++;
+                        if (isGreyBar) greyCount++;
+                    }
+                }
+
+                const rawHeight = Math.max(0, barBottomY - highestBarY);
+                const pct = Math.min(100, Math.max(0, Math.round((rawHeight / estChartHeight) * 100)));
+                const isCharging = greenCount > greyCount && greenCount >= 4;
+
+                hourlyBars.push({
+                    hour,
+                    pct,
+                    isCharging
+                });
+            }
+
+            // 檢查是否有合理數據（若全部為 0 則代表此截圖不是長條圖）
+            const validBars = hourlyBars.filter(b => b.pct > 0);
+            if (validBars.length < 6) {
+                return null;
+            }
+
+            // 3. 自動切分連續的「純電池灰色區間（isCharging === false）」
+            const segments = [];
+            let currentGroup = [];
+
+            for (let i = 0; i < hourlyBars.length; i++) {
+                const bar = hourlyBars[i];
+                if (!bar.isCharging && bar.pct > 0) {
+                    currentGroup.push(bar);
+                } else {
+                    if (currentGroup.length >= 2) {
+                        segments.push(buildSegmentFromBars(currentGroup));
+                    }
+                    currentGroup = [];
+                }
+            }
+            if (currentGroup.length >= 2) {
+                segments.push(buildSegmentFromBars(currentGroup));
+            }
+
+            const hasChargingDuringDay = hourlyBars.some(b => b.isCharging);
+
+            return {
+                hourlyBars,
+                segments,
+                hasChargingDuringDay
+            };
+        }
+
+        function buildSegmentFromBars(bars) {
+            const startHour = bars[0].hour;
+            const endHour = bars[bars.length - 1].hour + 1;
+            const hours = bars.length;
+            const startPct = bars[0].pct;
+            const endPct = bars[bars.length - 1].pct;
+            const formatHr = hr => `${String(hr).padStart(2, '0')}:00`;
+
+            return {
+                timeRange: `${formatHr(startHour)} - ${formatHr(endHour)}`,
+                hours: hours,
+                startPct: startPct,
+                endPct: Math.min(startPct, endPct), // 確保純電池區間單調遞減或持平
+                note: 'Canvas 像素掃描自動偵測灰色區間'
+            };
+        }
+
+        // ==========================================
+        // 核心引擎 2：Canvas 影像預處理 + Tesseract.js 本地 OCR
+        // ==========================================
+        function createPreprocessedOCRCanvas(img) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            // 放大 1.6 倍提高 iOS 細體字辨識率
+            const scale = 1.6;
+            const w = Math.round((img.naturalWidth || img.width) * scale);
+            const h = Math.round((img.naturalHeight || img.height) * scale);
+            canvas.width = w;
+            canvas.height = h;
+            ctx.drawImage(img, 0, 0, w, h);
+
+            // 深色模式反白轉黑字白底，大幅提升 Tesseract 準確率
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const data = imgData.data;
+            for (let i = 0; i < data.length; i += 4) {
+                const avg = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+                // 反白並增強對比
+                const inv = 255 - avg;
+                const contrasted = inv < 150 ? Math.max(0, inv * 0.6) : Math.min(255, inv * 1.25);
+                data[i] = contrasted;
+                data[i + 1] = contrasted;
+                data[i + 2] = contrasted;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            return canvas;
+        }
+
+        function parseOCRText(rawText) {
+            const text = rawText.replace(/\s+/g, ' ');
+            const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
+
+            // 1. 解析日期 (例如 2026年12月9日)
+            let dateLabel = null;
+            const dateMatch = text.match(/(20\d{2})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+            if (dateMatch) {
+                const y = dateMatch[1];
+                const m = String(dateMatch[2]).padStart(2, '0');
+                const d = String(dateMatch[3]).padStart(2, '0');
+                const weekDays = ['日', '一', '二', '三', '四', '五', '六'];
+                const dt = new Date(`${y}-${m}-${d}`);
+                const wk = !isNaN(dt.getTime()) ? ` (${weekDays[dt.getDay()]})` : '';
+                dateLabel = `${y}/${m}/${d}${wk}`;
+            }
+
+            // 2. 解析總用電量百分比 (通常出現在日期上方，如 77%、91%、128%)
+            let totalUsagePct = 0;
+            const usageMatch = text.match(/(\d{1,3})\s*%\s*20\d{2}\s*年/);
+            if (usageMatch) {
+                totalUsagePct = Number(usageMatch[1]);
+            }
+
+            // 3. 解析螢幕開啟 / 螢幕關閉時間
+            let screenOnMinutes = 0;
+            let screenOffMinutes = 0;
+
+            const screenSectionMatch = text.match(/螢幕開啟[\s\S]{0,40}?(\d+\s*時\s*\d+\s*分|\d+\s*分)[\s\S]{0,40}?螢幕關閉[\s\S]{0,40}?(\d+\s*時\s*\d+\s*分|\d+\s*分)/);
+            if (screenSectionMatch) {
+                screenOnMinutes = parseChineseDuration(screenSectionMatch[1]);
+                screenOffMinutes = parseChineseDuration(screenSectionMatch[2]);
+            } else {
+                // 備援：抓取獨立的時間字串
+                const allDurations = [...text.matchAll(/(\d+)\s*時\s*(\d+)\s*分/g)];
+                if (allDurations.length >= 1) {
+                    screenOnMinutes = Number(allDurations[0][1]) * 60 + Number(allDurations[0][2]);
+                }
+                if (allDurations.length >= 2) {
+                    screenOffMinutes = Number(allDurations[1][1]) * 60 + Number(allDurations[1][2]);
+                }
+            }
+
+            // 4. 解析 App 列表 (名稱、百分比、在螢幕上時間、背景時間、驚嘆號警告)
+            const apps = [];
+            const knownAppPatterns = [
+                { regex: /Instagram/i, name: 'Instagram' },
+                { regex: /\bLINE\b/i, name: 'LINE' },
+                { regex: /Threads/i, name: 'Threads' },
+                { regex: /TikTok|抖音/i, name: 'TikTok' },
+                { regex: /Discord/i, name: 'Discord' },
+                { regex: /Safari/i, name: 'Safari' },
+                { regex: /YouTube/i, name: 'YouTube' },
+                { regex: /傳說對決/i, name: '傳說對決' },
+                { regex: /音樂|Music/i, name: '音樂' },
+                { regex: /Dcard/i, name: 'Dcard' },
+                { regex: /Telegram/i, name: 'Telegram' },
+                { regex: /Google\s*Maps/i, name: 'Google Maps' },
+                { regex: /Gemini/i, name: 'Gemini' },
+                { regex: /個人熱點/i, name: '個人熱點' },
+                { regex: /(?:^|\s)X(?:\s|$)/, name: 'X' }
+            ];
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const matchedApp = knownAppPatterns.find(p => p.regex.test(line));
+                if (matchedApp && !apps.some(a => a.name === matchedApp.name)) {
+                    const contextBlock = lines.slice(i, i + 3).join(' ');
+                    const pctMatch = contextBlock.match(/(\d{1,2})\s*%/);
+                    const pct = pctMatch ? Number(pctMatch[1]) : 5;
+
+                    let fgMins = 0;
+                    let bgMins = 0;
+                    const fgMatch = contextBlock.match(/在螢幕上(?:的時間多)?[：:\s]*(\d+\s*時\s*\d+\s*分|\d+\s*時|\d+\s*分)/);
+                    if (fgMatch) fgMins = parseChineseDuration(fgMatch[1]);
+
+                    const bgMatch = contextBlock.match(/背景[：:\s]*(\d+\s*時\s*\d+\s*分|\d+\s*時|\d+\s*分)/);
+                    if (bgMatch) bgMins = parseChineseDuration(bgMatch[1]);
+
+                    const hasWarning = /[!！]|時間多|覆蓋範圍差/.test(contextBlock);
+
+                    apps.push({
+                        name: matchedApp.name,
+                        pct,
+                        foregroundMinutes: fgMins,
+                        backgroundMinutes: bgMins,
+                        hasWarning
+                    });
+                }
+            }
+
+            const isOverviewScreenshot = Boolean(dateLabel || screenOnMinutes > 0);
+            const isAppListScreenshot = apps.length > 0 && !isOverviewScreenshot;
+
+            return {
+                dateLabel,
+                totalUsagePct,
+                screenOnMinutes,
+                screenOffMinutes,
+                apps,
+                isOverviewScreenshot,
+                isAppListScreenshot
+            };
+        }
+
+        function parseChineseDuration(str) {
+            if (!str) return 0;
+            let mins = 0;
+            const hrMatch = str.match(/(\d+)\s*時/);
+            const minMatch = str.match(/(\d+)\s*分/);
+            if (hrMatch) mins += Number(hrMatch[1]) * 60;
+            if (minMatch) mins += Number(minMatch[1]);
+            return mins;
+        }
+
+        // ==========================================
+        // 批次執行本地端解析並自動配對同日雙圖
+        // ==========================================
+        async function startLocalBatchAnalysis() {
+            if (uploadedFiles.length === 0) {
+                showToast('請先上傳至少一張 iOS 電池用量截圖', 'warning');
+                return;
+            }
+
+            if (typeof Tesseract === 'undefined') {
+                showToast('OCR 函式庫尚未載入完成，請確認網路連線或稍候再試', 'error');
+                return;
+            }
+
+            const loadingPanel = document.getElementById('loadingPanel');
+            const loadingTitle = document.getElementById('loadingTitle');
+            const loadingSub = document.getElementById('loadingSub');
+            const loadingBar = document.getElementById('loadingBar');
+            const analyzeBtn = document.getElementById('analyzeBtn');
+
+            loadingPanel.classList.remove('hidden');
+            analyzeBtn.disabled = true;
+            analyzeBtn.classList.add('opacity-50', 'cursor-not-allowed');
+            loadingBar.style.width = '12%';
+
+            let worker = null;
+
+            try {
+                loadingTitle.textContent = '正在啟動繁體中文 + 英文離線 OCR 引擎...';
+                loadingSub.textContent = '首次啟動需下載語言模型（約 10–15 秒），下載後瀏覽器會自動快取';
+
+                worker = await Tesseract.createWorker(['chi_tra', 'eng'], 1, {
+                    logger: m => {
+                        if (m.status === 'recognizing text') {
+                            const pct = Math.round(m.progress * 100);
+                            loadingSub.textContent = `文字辨識進度：${pct}%`;
+                        }
+                    }
+                });
+
+                const perImageResults = [];
+
+                for (let i = 0; i < uploadedFiles.length; i++) {
+                    const item = uploadedFiles[i];
+                    const progressPct = Math.round(((i + 0.5) / uploadedFiles.length) * 85) + 10;
+                    loadingBar.style.width = `${progressPct}%`;
+                    loadingTitle.textContent = `正在解析第 ${i + 1} / ${uploadedFiles.length} 張截圖 (${item.name})...`;
+
+                    // 1. 像素掃描 24 小時長條圖
+                    const chartAnalysis = analyze24HourChartFromCanvas(item.imgElement);
+
+                    // 2. 預處理並 OCR 辨識文字
+                    const ocrCanvas = createPreprocessedOCRCanvas(item.imgElement);
+                    const { data: { text } } = await worker.recognize(ocrCanvas);
+                    const ocrData = parseOCRText(text);
+
+                    perImageResults.push({
+                        index: i,
+                        name: item.name,
+                        chartAnalysis,
+                        ocrData
+                    });
+                }
+
+                await worker.terminate();
+                worker = null;
+                loadingBar.style.width = '98%';
+
+                // 3. 智慧合併「上半部概覽圖」與緊隨其後的「下半部 App 明細圖」
+                const mergedDays = [];
+                let currentDayObj = null;
+
+                for (const res of perImageResults) {
+                    const hasChart = Boolean(res.chartAnalysis);
+                    const hasOverview = res.ocrData.isOverviewScreenshot || hasChart;
+
+                    if (hasOverview) {
+                        if (currentDayObj) {
+                            mergedDays.push(currentDayObj);
+                        }
+                        currentDayObj = {
+                            dateLabel: res.ocrData.dateLabel || `截圖 #${res.index + 1}`,
+                            totalUsagePct: res.ocrData.totalUsagePct || 50,
+                            screenOnMinutes: res.ocrData.screenOnMinutes || 0,
+                            screenOffMinutes: res.ocrData.screenOffMinutes || 0,
+                            hasChargingDuringDay: res.chartAnalysis ? res.chartAnalysis.hasChargingDuringDay : false,
+                            networkType: '4G/Wi-Fi',
+                            pureBatterySegments: res.chartAnalysis ? res.chartAnalysis.segments : [],
+                            apps: res.ocrData.apps || []
+                        };
+                    } else {
+                        // 下半部 App 明細截圖，合併進最近一張概覽圖
+                        if (currentDayObj) {
+                            const existingNames = new Set(currentDayObj.apps.map(a => a.name));
+                            res.ocrData.apps.forEach(app => {
+                                if (!existingNames.has(app.name)) {
+                                    currentDayObj.apps.push(app);
+                                }
+                            });
+                        } else {
+                            // 若使用者只上傳了 App 明細圖
+                            currentDayObj = {
+                                dateLabel: `截圖 #${res.index + 1} (App明細)`,
+                                totalUsagePct: res.ocrData.apps.reduce((s, a) => s + a.pct, 0),
+                                screenOnMinutes: res.ocrData.apps.reduce((s, a) => s + a.foregroundMinutes, 0),
+                                screenOffMinutes: res.ocrData.apps.reduce((s, a) => s + a.backgroundMinutes, 0),
+                                hasChargingDuringDay: false,
+                                networkType: '4G/Wi-Fi',
+                                pureBatterySegments: [],
+                                apps: res.ocrData.apps
+                            };
+                        }
+                    }
+                }
+
+                if (currentDayObj) {
+                    mergedDays.push(currentDayObj);
+                }
+
+                if (mergedDays.length === 0) {
+                    throw new Error('未能從截圖中辨識出有效數據，請確認截圖為 iOS 電池用量畫面');
+                }
+
+                analyzedDays = normalizeAndCalculateDays(mergedDays);
+                loadingPanel.classList.add('hidden');
+                renderDashboard();
+                showToast(`本地解析完成！已自動合併 ${analyzedDays.length} 天的純電池數據（可點卡片微調數值）`, 'success');
+
+            } catch (err) {
+                console.error('本地解析錯誤:', err);
+                if (worker) {
+                    try { await worker.terminate(); } catch (_) {}
+                }
+                loadingPanel.classList.add('hidden');
+                showToast(`解析遇到問題：${err.message}。建議先點「載入 12/4~12/10 範例」或使用「手動新增區間」。`, 'error');
+            } finally {
+                analyzeBtn.disabled = false;
+                analyzeBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        // ==========================================
+        // 核心數據正規化與斜率計算引擎
+        // ==========================================
+        function normalizeAndCalculateDays(daysArray) {
+            return daysArray.map(day => {
+                const segments = (day.pureBatterySegments || []).map(seg => {
+                    const hrs = Math.max(0.25, Number(seg.hours) || 1);
+                    const start = Math.min(100, Math.max(0, Number(seg.startPct) || 0));
+                    const end = Math.min(100, Math.max(0, Number(seg.endPct) || 0));
+                    const dropPct = Math.max(0, start - end);
+                    const slope = Number((dropPct / hrs).toFixed(2));
+                    return {
+                        timeRange: seg.timeRange || '未標示時段',
+                        hours: hrs,
+                        startPct: start,
+                        endPct: end,
+                        dropPct: dropPct,
+                        slope: slope,
+                        note: seg.note || ''
+                    };
+                });
+
+                const totalPureHours = segments.reduce((acc, s) => acc + s.hours, 0);
+                const totalPureDrop = segments.reduce((acc, s) => acc + s.dropPct, 0);
+                const dailyAvgSlope = totalPureHours > 0
+                    ? Number((totalPureDrop / totalPureHours).toFixed(2))
+                    : 0;
+
+                return {
+                    dateLabel: day.dateLabel || '未知日期',
+                    totalUsagePct: Number(day.totalUsagePct) || 0,
+                    screenOnMinutes: Number(day.screenOnMinutes) || 0,
+                    screenOffMinutes: Number(day.screenOffMinutes) || 0,
+                    hasChargingDuringDay: Boolean(day.hasChargingDuringDay),
+                    networkType: day.networkType || '4G',
+                    pureBatterySegments: segments,
+                    totalPureHours: Number(totalPureHours.toFixed(1)),
+                    totalPureDrop: totalPureDrop,
+                    dailyAvgSlope: dailyAvgSlope,
+                    apps: (day.apps || []).map(a => ({
+                        name: a.name || '未知 App',
+                        pct: Number(a.pct) || 0,
+                        foregroundMinutes: Number(a.foregroundMinutes) || 0,
+                        backgroundMinutes: Number(a.backgroundMinutes) || 0,
+                        hasWarning: Boolean(a.hasWarning)
+                    }))
+                };
+            });
+        }
+
+        function formatMinutes(mins) {
+            const m = Math.round(mins || 0);
+            if (m <= 0) return '0 分';
+            if (m < 60) return `${m} 分`;
+            const h = Math.floor(m / 60);
+            const rem = m % 60;
+            return rem > 0 ? `${h} 時 ${rem} 分` : `${h} 小時`;
+        }
+
+        function getSlopeStatus(slope) {
+            if (slope <= 0) {
+                return { label: '無純電池區間', badgeClass: 'bg-zinc-800 text-zinc-400 border-zinc-700', barColor: 'bg-zinc-600', textColor: 'text-zinc-400' };
+            }
+            if (slope < 8) {
+                return { label: '續航健康', badgeClass: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', barColor: 'bg-iosGreen', textColor: 'text-iosGreen' };
+            }
+            if (slope <= 12) {
+                return { label: '掉電偏快', badgeClass: 'bg-amber-500/15 text-amber-400 border-amber-500/30', barColor: 'bg-iosAmber', textColor: 'text-iosAmber' };
+            }
+            return { label: '續航吃緊', badgeClass: 'bg-red-500/15 text-red-400 border-red-500/30', barColor: 'bg-iosRed', textColor: 'text-iosRed' };
+        }
+
+        // ==========================================
+        // 渲染完整儀表板
+        // ==========================================
+        function renderDashboard() {
+            const dashboard = document.getElementById('dashboardSection');
+            dashboard.classList.remove('hidden');
+
+            let grandPureHours = 0;
+            let grandPureDrop = 0;
+            let totalSegmentsCount = 0;
+            let totalScreenOn = 0;
+            let totalScreenOff = 0;
+
+            analyzedDays.forEach(d => {
+                grandPureHours += d.totalPureHours;
+                grandPureDrop += d.totalPureDrop;
+                totalSegmentsCount += d.pureBatterySegments.length;
+                totalScreenOn += d.screenOnMinutes;
+                totalScreenOff += d.screenOffMinutes;
+            });
+
+            const overallSlope = grandPureHours > 0 ? Number((grandPureDrop / grandPureHours).toFixed(2)) : 0;
+            const estTotalHours = overallSlope > 0 ? Number((100 / overallSlope).toFixed(1)) : 0;
+            const avgScreenOn = analyzedDays.length > 0 ? totalScreenOn / analyzedDays.length : 0;
+            const avgScreenOff = analyzedDays.length > 0 ? totalScreenOff / analyzedDays.length : 0;
+
+            document.getElementById('analyzedDaysCount').textContent = analyzedDays.length;
+            document.getElementById('analyzedSegmentsCount').textContent = totalSegmentsCount;
+
+            // KPI 1
+            const slopeStatus = getSlopeStatus(overallSlope);
+            document.getElementById('kpiAvgSlope').textContent = overallSlope > 0 ? overallSlope : '--';
+            const kpiBadge = document.getElementById('kpiSlopeBadge');
+            kpiBadge.textContent = slopeStatus.label;
+            kpiBadge.className = `text-xs font-semibold px-2.5 py-1 rounded-full border ${slopeStatus.badgeClass}`;
+            document.getElementById('kpiSlopeDesc').textContent = `累計純電池 ${grandPureHours.toFixed(1)} 小時共消耗 ${grandPureDrop}% 電量`;
+
+            // KPI 2
+            document.getElementById('kpiEstHours').textContent = estTotalHours > 0 ? estTotalHours : '--';
+            document.getElementById('kpiEstDesc').textContent = estTotalHours > 0
+                ? `不插電從 100% 用到 20% 約可撐 ${(estTotalHours * 0.8).toFixed(1)} 小時`
+                : '需至少有一段純電池灰色區間方可推算';
+
+            // KPI 3
+            document.getElementById('kpiAvgScreenOn').textContent = formatMinutes(avgScreenOn);
+            document.getElementById('kpiAvgScreenOff').textContent = formatMinutes(avgScreenOff);
+            document.getElementById('kpiScreenDesc').textContent = avgScreenOff > 65
+                ? '⚠️ 螢幕關閉平均超過 1 小時，有部分背景活動'
+                : '✅ 螢幕關閉時間控制良好，待機偷電少';
+
+            // 彙整 App 排行榜
+            const appStats = aggregateApps(analyzedDays);
+            renderAppLeaderboard(appStats);
+
+            // KPI 4
+            if (appStats.length > 0) {
+                const top = appStats[0];
+                const warnApp = appStats.find(a => a.warningCount > 0 || a.isBgHeavy);
+                const highlightApp = warnApp || top;
+                document.getElementById('kpiTopApp').textContent = highlightApp.name;
+                document.getElementById('kpiTopAppDesc').textContent = highlightApp.isBgHeavy
+                    ? `背景累計 ${formatMinutes(highlightApp.totalBg)}（高於前景），建議關閉背景重新整理`
+                    : `出現 ${highlightApp.daysCount} 天，日均佔比 ${highlightApp.avgPct}%${highlightApp.warningCount > 0 ? `（含 ${highlightApp.warningCount} 次系統警示）` : ''}`;
+            } else {
+                document.getElementById('kpiTopApp').textContent = '無 App 明細';
+                document.getElementById('kpiTopAppDesc').textContent = '請上傳下半部 App 用量截圖以統計';
+            }
+
+            renderVerdict(overallSlope, estTotalHours, avgScreenOff, appStats);
+            renderSlopeChart();
+            renderDailyCards();
+
+            dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function aggregateApps(days) {
+            const map = {};
+            days.forEach(day => {
+                day.apps.forEach(app => {
+                    const key = app.name.trim();
+                    if (!map[key]) {
+                        map[key] = {
+                            name: key,
+                            totalPct: 0,
+                            daysCount: 0,
+                            totalFg: 0,
+                            totalBg: 0,
+                            warningCount: 0
+                        };
+                    }
+                    map[key].totalPct += app.pct;
+                    map[key].daysCount += 1;
+                    map[key].totalFg += app.foregroundMinutes;
+                    map[key].totalBg += app.backgroundMinutes;
+                    if (app.hasWarning) map[key].warningCount += 1;
+                });
+            });
+
+            return Object.values(map)
+                .map(item => ({
+                    ...item,
+                    avgPct: Number((item.totalPct / item.daysCount).toFixed(1)),
+                    isBgHeavy: item.totalBg > item.totalFg && item.totalBg >= 20
+                }))
+                .sort((a, b) => b.totalPct - a.totalPct);
+        }
+
+        function renderAppLeaderboard(appStats) {
+            const container = document.getElementById('appLeaderboard');
+            if (appStats.length === 0) {
+                container.innerHTML = `<div class="text-center py-10 text-xs text-zinc-500">尚未提供 App 明細截圖</div>`;
+                return;
+            }
+
+            const maxTotalPct = Math.max(...appStats.map(a => a.totalPct), 1);
+
+            container.innerHTML = appStats.slice(0, 8).map((app, idx) => {
+                const barWidth = Math.min(100, Math.round((app.totalPct / maxTotalPct) * 100));
+                return `
+                    <div class="p-3 rounded-xl bg-zinc-900/80 border border-zinc-800/90 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <span class="w-5 h-5 rounded-md bg-zinc-800 text-[11px] font-bold text-zinc-300 flex items-center justify-center shrink-0">${idx + 1}</span>
+                                <span class="text-sm font-semibold text-white truncate">${app.name}</span>
+                                ${app.isBgHeavy ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">背景偷電</span>` : ''}
+                                ${app.warningCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/30 shrink-0"><i class="fa-solid fa-circle-exclamation mr-0.5"></i>警示×${app.warningCount}</span>` : ''}
+                            </div>
+                            <span class="text-xs font-bold text-zinc-200 shrink-0">日均 ${app.avgPct}% <span class="text-zinc-500 font-normal">(${app.daysCount}天)</span></span>
+                        </div>
+                        <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                            <div class="h-full rounded-full ${app.isBgHeavy || app.warningCount > 0 ? 'bg-iosAmber' : 'bg-iosBlue'}" style="width: ${barWidth}%"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-[11px] text-zinc-400">
+                            <span>前景累計：${app.totalFg > 0 ? formatMinutes(app.totalFg) : '依系統顯示'}</span>
+                            <span class="${app.isBgHeavy ? 'text-amber-400 font-medium' : ''}">背景累計：${formatMinutes(app.totalBg)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderVerdict(overallSlope, estTotalHours, avgScreenOff, appStats) {
+            const card = document.getElementById('verdictCard');
+            const tag = document.getElementById('verdictTag');
+            const title = document.getElementById('verdictTitle');
+            const body = document.getElementById('verdictBody');
+            const action = document.getElementById('verdictAction');
+
+            const bgApps = appStats.filter(a => a.isBgHeavy).map(a => a.name);
+            const bgTip = bgApps.length > 0
+                ? `另外偵測到 ${bgApps.slice(0, 3).join('、')} 的背景時間高於前景，建議不使用時從多工列滑掉或關閉背景重新整理。`
+                : `目前各 App 背景時間控制得相當穩定，沒有嚴重的待機背景偷跑問題。`;
+
+            if (overallSlope <= 0) {
+                card.className = 'rounded-2xl border p-5 sm:p-6 bg-zinc-900 border-zinc-800';
+                tag.className = 'text-xs font-bold px-2.5 py-0.5 rounded-md bg-zinc-800 text-zinc-300';
+                title.textContent = '需要純電池灰色區間來完成診斷';
+                body.textContent = '目前的截圖中尚未偵測到不插電的灰色長條時段，請上傳包含未充電區段的截圖或點「微調區間」輸入數值。';
+                action.textContent = '補充純電池灰色區間';
+                return;
+            }
+
+            if (overallSlope < 8) {
+                card.className = 'rounded-2xl border p-5 sm:p-6 bg-gradient-to-r from-emerald-950/50 to-zinc-900 border-emerald-500/30';
+                tag.className = 'text-xs font-bold px-2.5 py-0.5 rounded-md bg-iosGreen/20 text-iosGreen';
+                title.textContent = `純電池掉電斜率僅 ${overallSlope}%/hr，電池表現比預期更穩！`;
+                body.textContent = `在排除插電補血的時段後，你的手機不插電每小時平均只掉 ${overallSlope}% 電量（滿電預估可用約 ${estTotalHours} 小時），日常外出足以應付，不需要急著換手機。${bgTip}`;
+                action.textContent = '暫不換機，可先升級耳機等周邊';
+            } else if (overallSlope <= 12) {
+                card.className = 'rounded-2xl border p-5 sm:p-6 bg-gradient-to-r from-amber-950/50 to-zinc-900 border-amber-500/30';
+                tag.className = 'text-xs font-bold px-2.5 py-0.5 rounded-md bg-iosAmber/20 text-iosAmber';
+                title.textContent = `純電池掉電斜率 ${overallSlope}%/hr（掉電偏快），出門半天需留意電量`;
+                body.textContent = `不插電狀態下每小時約掉 ${overallSlope}%（滿電預估可用 ${estTotalHours} 小時，從 100% 掉到 20% 約 ${(estTotalHours * 0.8).toFixed(1)} 小時）。若你常在外面跑行程沒有插座，會開始感到電量焦慮。${bgTip}`;
+                action.textContent = '若健康度 <80% 可換原廠電池，或評估換機';
+            } else {
+                card.className = 'rounded-2xl border p-5 sm:p-6 bg-gradient-to-r from-red-950/50 to-zinc-900 border-red-500/30';
+                tag.className = 'text-xs font-bold px-2.5 py-0.5 rounded-md bg-iosRed/20 text-iosRed';
+                title.textContent = `純電池掉電斜率高達 ${overallSlope}%/hr，電池續航已明顯吃緊`;
+                body.textContent = `不插電每小時掉電超過 12%（滿電僅能撐約 ${estTotalHours} 小時），代表電池容量已大幅衰退或高負載吃力，一旦離開插座很快就會沒電。${bgTip}`;
+                action.textContent = '建議優先換新手機或更換原廠電池';
+            }
+        }
+
+        function renderSlopeChart() {
+            const container = document.getElementById('slopeChartContainer');
+            const label = document.getElementById('chartRangeLabel');
+
+            if (analyzedDays.length === 0) return;
+            label.textContent = `共 ${analyzedDays.length} 天數據（${analyzedDays[0].dateLabel} ~ ${analyzedDays[analyzedDays.length - 1].dateLabel}）`;
+
+            const maxSlope = Math.max(...analyzedDays.map(d => d.dailyAvgSlope), 14);
+
+            const barsHtml = analyzedDays.map(day => {
+                const heightPct = day.dailyAvgSlope > 0 ? Math.max(10, Math.round((day.dailyAvgSlope / maxSlope) * 100)) : 4;
+                const status = getSlopeStatus(day.dailyAvgSlope);
+                const shortDate = day.dateLabel.replace(/^\d{4}\//, '');
+
+                return `
+                    <div class="flex-1 min-w-[52px] flex flex-col items-center gap-2 z-10 max-w-[72px] group">
+                        <span class="text-xs font-bold ${status.textColor} transition-transform group-hover:-translate-y-0.5">
+                            ${day.dailyAvgSlope > 0 ? day.dailyAvgSlope + '%' : '無'}
+                        </span>
+                        <div class="w-full h-36 bg-zinc-900/90 rounded-xl p-1 flex items-end justify-center border border-zinc-800/80 relative">
+                            <div class="w-full rounded-lg ${status.barColor} transition-all duration-500 relative" style="height: ${heightPct}%">
+                                <div class="opacity-0 group-hover:opacity-100 pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 bg-zinc-800 text-white text-[10px] px-2 py-1 rounded-lg shadow-lg whitespace-nowrap border border-zinc-700 z-20">
+                                    純電池 ${day.totalPureHours}hr 掉 ${day.totalPureDrop}%
+                                </div>
+                            </div>
+                        </div>
+                        <div class="text-center">
+                            <p class="text-[11px] font-medium text-zinc-300 truncate max-w-[68px]">${shortDate}</p>
+                            <p class="text-[10px] text-zinc-500">亮屏 ${formatMinutes(day.screenOnMinutes)}</p>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            container.innerHTML = `
+                <div class="absolute left-0 right-0 border-t border-dashed border-amber-500/35 pointer-events-none flex justify-end pr-2" style="bottom: ${Math.round((10 / maxSlope) * 144) + 46}px">
+                    <span class="text-[10px] text-amber-400/90 -mt-4 bg-zinc-950/90 px-1.5 rounded">警戒線 10%/hr</span>
+                </div>
+                ${barsHtml}
+            `;
+        }
+
+        function renderDailyCards() {
+            const grid = document.getElementById('dailyCardsGrid');
+            grid.innerHTML = analyzedDays.map((day, idx) => {
+                const status = getSlopeStatus(day.dailyAvgSlope);
+
+                const segmentsHtml = day.pureBatterySegments.length > 0
+                    ? day.pureBatterySegments.map(seg => {
+                        const segStatus = getSlopeStatus(seg.slope);
+                        return `
+                            <div class="p-3 rounded-xl bg-zinc-950/80 border border-zinc-800/90 space-y-2">
+                                <div class="flex items-center justify-between text-xs">
+                                    <span class="font-semibold text-zinc-200 flex items-center gap-1.5">
+                                        <span class="w-2 h-2 rounded-full bg-zinc-400"></span>
+                                        ${seg.timeRange} <span class="text-zinc-500">(${seg.hours} 小時)</span>
+                                    </span>
+                                    <span class="font-bold ${segStatus.textColor}">${seg.slope}% / hr</span>
+                                </div>
+                                <div class="flex items-center gap-2 text-[11px]">
+                                    <span class="text-zinc-400 w-9 text-right">${seg.startPct}%</span>
+                                    <div class="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden relative">
+                                        <div class="h-full bg-zinc-500/40 absolute left-0 top-0" style="width: ${seg.startPct}%"></div>
+                                        <div class="h-full ${segStatus.barColor} absolute left-0 top-0 rounded-full" style="width: ${seg.endPct}%"></div>
+                                    </div>
+                                    <span class="text-zinc-200 font-semibold w-9">${seg.endPct}%</span>
+                                </div>
+                                <div class="flex items-center justify-between text-[11px] text-zinc-500">
+                                    <span>${seg.note || '純電池灰色區間（無充電）'}</span>
+                                    <span>區間總掉電：-${seg.dropPct}%</span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')
+                    : `<div class="p-3 rounded-xl bg-zinc-950/50 border border-zinc-800 text-xs text-zinc-500 text-center">此日未自動切出純電池灰色區間，可點右上角「微調區間」手動補充</div>`;
+
+                const appsBadgesHtml = day.apps.length > 0
+                    ? day.apps.slice(0, 5).map(a => `
+                        <span class="text-[11px] px-2 py-1 rounded-lg bg-zinc-900 border ${a.hasWarning ? 'border-orange-500/40' : 'border-zinc-800'} text-zinc-300 flex items-center gap-1.5">
+                            ${a.hasWarning ? `<i class="fa-solid fa-circle-exclamation text-orange-400 text-[10px]"></i>` : ''}
+                            <span class="font-medium text-white">${a.name}</span>
+                            <span class="text-iosBlue font-semibold">${a.pct}%</span>
+                            ${(a.foregroundMinutes > 0 || a.backgroundMinutes > 0) ? `<span class="text-zinc-500 text-[10px]">(前${a.foregroundMinutes}m/背${a.backgroundMinutes}m)</span>` : ''}
+                        </span>
+                    `).join('')
+                    : `<span class="text-xs text-zinc-500">未附 App 明細</span>`;
+
+                return `
+                    <div class="bg-iosCard rounded-2xl border border-iosBorder p-5 flex flex-col justify-between space-y-4 hover:border-zinc-700 transition">
+                        <div>
+                            <div class="flex items-start justify-between gap-2 pb-3 border-b border-zinc-800/80">
+                                <div>
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <h4 class="text-base font-bold text-white">${day.dateLabel}</h4>
+                                        <span class="text-[11px] px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-400">${day.networkType}</span>
+                                        ${day.hasChargingDuringDay ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"><i class="fa-solid fa-bolt text-[9px] mr-0.5"></i>已濾除充電</span>` : ''}
+                                    </div>
+                                    <p class="text-xs text-zinc-400 mt-1">
+                                        當日總用電 <strong class="text-zinc-200">${day.totalUsagePct}%</strong> · 
+                                        亮屏 <strong class="text-zinc-200">${formatMinutes(day.screenOnMinutes)}</strong> · 
+                                        關屏 <strong class="text-zinc-200">${formatMinutes(day.screenOffMinutes)}</strong>
+                                    </p>
+                                </div>
+                                <div class="text-right shrink-0">
+                                    <span class="text-xs font-semibold px-2.5 py-1 rounded-full border ${status.badgeClass}">
+                                        均 ${day.dailyAvgSlope}%/hr
+                                    </span>
+                                    <button onclick="openEditModal(${idx})" class="block ml-auto mt-1.5 text-[11px] text-zinc-400 hover:text-iosBlue transition">
+                                        <i class="fa-solid fa-pen-to-square mr-0.5"></i>微調區間
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="mt-3 space-y-2">
+                                <p class="text-xs font-medium text-zinc-400 flex items-center justify-between">
+                                    <span>純電池灰色區間（${day.pureBatterySegments.length} 段）</span>
+                                    <span>累計 ${day.totalPureHours} hr / 掉 ${day.totalPureDrop}%</span>
+                                </p>
+                                ${segmentsHtml}
+                            </div>
+                        </div>
+
+                        <div class="pt-3 border-t border-zinc-800/80">
+                            <p class="text-[11px] text-zinc-500 mb-2">當日主要耗電 App：</p>
+                            <div class="flex flex-wrap gap-1.5">
+                                ${appsBadgesHtml}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // 手動新增 / 微調區間彈窗邏輯
+        // ==========================================
+        function openManualModal() {
+            document.getElementById('editDayIndex').value = '-1';
+            document.getElementById('modalTitle').innerHTML = `<i class="fa-solid fa-plus text-iosBlue"></i> 手動新增純電池測試紀錄`;
+            document.getElementById('mDate').value = new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit' });
+            document.getElementById('mTotalUsage').value = 65;
+            document.getElementById('mScreenOn').value = 300;
+            document.getElementById('mScreenOff').value = 35;
+            document.getElementById('mSegRange').value = '03:00 - 14:00';
+            document.getElementById('mSegHours').value = 11;
+            document.getElementById('mSegStartPct').value = 90;
+            document.getElementById('mSegEndPct').value = 28;
+            document.getElementById('mApps').value = 'Instagram 36%, LINE 13%, 傳說對決 11%';
+
+            const modal = document.getElementById('manualModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function openEditModal(dayIndex) {
+            const day = analyzedDays[dayIndex];
+            if (!day) return;
+
+            document.getElementById('editDayIndex').value = dayIndex;
+            document.getElementById('modalTitle').innerHTML = `<i class="fa-solid fa-pen-to-square text-iosBlue"></i> 微調 ${day.dateLabel} 數據`;
+            document.getElementById('mDate').value = day.dateLabel;
+            document.getElementById('mTotalUsage').value = day.totalUsagePct;
+            document.getElementById('mScreenOn').value = day.screenOnMinutes;
+            document.getElementById('mScreenOff').value = day.screenOffMinutes;
+
+            const firstSeg = day.pureBatterySegments[0] || { timeRange: '08:00 - 14:00', hours: 6, startPct: 90, endPct: 50 };
+            document.getElementById('mSegRange').value = firstSeg.timeRange;
+            document.getElementById('mSegHours').value = firstSeg.hours;
+            document.getElementById('mSegStartPct').value = firstSeg.startPct;
+            document.getElementById('mSegEndPct').value = firstSeg.endPct;
+            document.getElementById('mApps').value = day.apps.map(a => `${a.name} ${a.pct}%`).join(', ');
+
+            const modal = document.getElementById('manualModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeManualModal() {
+            const modal = document.getElementById('manualModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveManualSegment(event) {
+            event.preventDefault();
+            const editIdx = parseInt(document.getElementById('editDayIndex').value, 10);
+            const dateLabel = document.getElementById('mDate').value.trim();
+            const totalUsagePct = Number(document.getElementById('mTotalUsage').value);
+            const screenOnMinutes = Number(document.getElementById('mScreenOn').value);
+            const screenOffMinutes = Number(document.getElementById('mScreenOff').value);
+
+            const segRange = document.getElementById('mSegRange').value.trim();
+            const segHours = Number(document.getElementById('mSegHours').value);
+            const segStartPct = Number(document.getElementById('mSegStartPct').value);
+            const segEndPct = Number(document.getElementById('mSegEndPct').value);
+
+            if (segEndPct > segStartPct) {
+                showToast('結束電量不可大於起始電量（純電池區間應為電量下降）', 'warning');
+                return;
+            }
+
+            const appsRaw = document.getElementById('mApps').value.trim();
+            const parsedApps = appsRaw
+                ? appsRaw.split(/[,，]/).map(item => {
+                    const match = item.trim().match(/^(.+?)\s*(\d+)%?$/);
+                    if (match) {
+                        return { name: match[1].trim(), pct: Number(match[2]), foregroundMinutes: 30, backgroundMinutes: 10, hasWarning: false };
+                    }
+                    return { name: item.trim(), pct: 5, foregroundMinutes: 20, backgroundMinutes: 5, hasWarning: false };
+                }).filter(a => a.name)
+                : [];
+
+            const newDayRaw = {
+                dateLabel,
+                totalUsagePct,
+                screenOnMinutes,
+                screenOffMinutes,
+                hasChargingDuringDay: editIdx >= 0 ? analyzedDays[editIdx].hasChargingDuringDay : false,
+                networkType: editIdx >= 0 ? analyzedDays[editIdx].networkType : '4G',
+                pureBatterySegments: [
+                    {
+                        timeRange: segRange,
+                        hours: segHours,
+                        startPct: segStartPct,
+                        endPct: segEndPct,
+                        note: '手動輸入 / 校準純電池區間'
+                    },
+                    ...(editIdx >= 0 ? analyzedDays[editIdx].pureBatterySegments.slice(1) : [])
+                ],
+                apps: parsedApps.length > 0 ? parsedApps : (editIdx >= 0 ? analyzedDays[editIdx].apps : [])
+            };
+
+            const normalized = normalizeAndCalculateDays([newDayRaw])[0];
+
+            if (editIdx >= 0) {
+                analyzedDays[editIdx] = normalized;
+                showToast(`已更新 ${dateLabel} 的純電池斜率數據`, 'success');
+            } else {
+                analyzedDays.push(normalized);
+                showToast(`已新增 ${dateLabel} 的純電池測試紀錄`, 'success');
+            }
+
+            closeManualModal();
+            renderDashboard();
+        }
+
+        // ==========================================
+        // 載入 12/4 ~ 12/10 完整七日實測數據
+        // ==========================================
+        function loadDemoData() {
+            const demoRaw = [
+                {
+                    dateLabel: "2026/12/04 (五)",
+                    totalUsagePct: 77,
+                    screenOnMinutes: 319, // 5時19分
+                    screenOffMinutes: 96, // 1時36分
+                    hasChargingDuringDay: true,
+                    networkType: "4G",
+                    pureBatterySegments: [
+                        { timeRange: "00:00 - 07:00", hours: 7, startPct: 80, endPct: 70, note: "夜間待機區間（極省電）" }
+                    ],
+                    apps: [
+                        { name: "Instagram", pct: 18, foregroundMinutes: 48, backgroundMinutes: 20, hasWarning: true },
+                        { name: "X", pct: 11, foregroundMinutes: 33, backgroundMinutes: 0, hasWarning: true },
+                        { name: "LINE", pct: 7, foregroundMinutes: 37, backgroundMinutes: 18, hasWarning: false },
+                        { name: "Threads", pct: 7, foregroundMinutes: 34, backgroundMinutes: 12, hasWarning: false }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/05 (六)",
+                    totalUsagePct: 59,
+                    screenOnMinutes: 221, // 3時41分
+                    screenOffMinutes: 37,
+                    hasChargingDuringDay: true,
+                    networkType: "4G",
+                    pureBatterySegments: [
+                        { timeRange: "04:00 - 21:00", hours: 17, startPct: 100, endPct: 50, note: "連續 17 小時不插電實測" }
+                    ],
+                    apps: [
+                        { name: "Instagram", pct: 39, foregroundMinutes: 120, backgroundMinutes: 15, hasWarning: true },
+                        { name: "Discord", pct: 17, foregroundMinutes: 25, backgroundMinutes: 40, hasWarning: true },
+                        { name: "Threads", pct: 13, foregroundMinutes: 35, backgroundMinutes: 5, hasWarning: true },
+                        { name: "LINE", pct: 8, foregroundMinutes: 12, backgroundMinutes: 10, hasWarning: true }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/06 (日)",
+                    totalUsagePct: 36,
+                    screenOnMinutes: 353, // 5時53分
+                    screenOffMinutes: 34,
+                    hasChargingDuringDay: true,
+                    networkType: "4G",
+                    pureBatterySegments: [
+                        { timeRange: "00:00 - 10:00", hours: 10, startPct: 90, endPct: 70, note: "夜間待機與早晨使用" }
+                    ],
+                    apps: [
+                        { name: "Instagram", pct: 11, foregroundMinutes: 37, backgroundMinutes: 15, hasWarning: false },
+                        { name: "音樂", pct: 10, foregroundMinutes: 4, backgroundMinutes: 81, hasWarning: false },
+                        { name: "Threads", pct: 9, foregroundMinutes: 36, backgroundMinutes: 4, hasWarning: false },
+                        { name: "YouTube", pct: 8, foregroundMinutes: 32, backgroundMinutes: 0, hasWarning: false }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/07 (一)",
+                    totalUsagePct: 105,
+                    screenOnMinutes: 472, // 7時52分
+                    screenOffMinutes: 17,
+                    hasChargingDuringDay: true,
+                    networkType: "4G + 熱點",
+                    pureBatterySegments: [
+                        { timeRange: "00:00 - 12:00", hours: 12, startPct: 90, endPct: 45, note: "上午不插電混合使用" },
+                        { timeRange: "16:00 - 23:00", hours: 7, startPct: 95, endPct: 45, note: "高負載純電池（傳說對決+熱點）" }
+                    ],
+                    apps: [
+                        { name: "X", pct: 6, foregroundMinutes: 26, backgroundMinutes: 0, hasWarning: false },
+                        { name: "傳說對決", pct: 6, foregroundMinutes: 15, backgroundMinutes: 0, hasWarning: false },
+                        { name: "Threads", pct: 5, foregroundMinutes: 24, backgroundMinutes: 5, hasWarning: false },
+                        { name: "個人熱點", pct: 5, foregroundMinutes: 0, backgroundMinutes: 30, hasWarning: false }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/08 (二)",
+                    totalUsagePct: 67,
+                    screenOnMinutes: 315, // 5時15分
+                    screenOffMinutes: 29,
+                    hasChargingDuringDay: true,
+                    networkType: "4G",
+                    pureBatterySegments: [
+                        { timeRange: "02:00 - 08:00", hours: 6, startPct: 72, endPct: 68, note: "夜間純待機（極省電）" }
+                    ],
+                    apps: [
+                        { name: "LINE", pct: 17, foregroundMinutes: 70, backgroundMinutes: 43, hasWarning: false },
+                        { name: "Instagram", pct: 13, foregroundMinutes: 76, backgroundMinutes: 22, hasWarning: false },
+                        { name: "Discord", pct: 11, foregroundMinutes: 15, backgroundMinutes: 56, hasWarning: false },
+                        { name: "Safari", pct: 4, foregroundMinutes: 13, backgroundMinutes: 0, hasWarning: false }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/09 (三)",
+                    totalUsagePct: 91,
+                    screenOnMinutes: 505, // 8時25分
+                    screenOffMinutes: 116, // 1時56分
+                    hasChargingDuringDay: true,
+                    networkType: "4G",
+                    pureBatterySegments: [
+                        { timeRange: "03:00 - 08:00", hours: 5, startPct: 88, endPct: 70, note: "凌晨待機與早起使用" },
+                        { timeRange: "18:00 - 20:00", hours: 2, startPct: 94, endPct: 80, note: "晚間滑社群純電池區間" }
+                    ],
+                    apps: [
+                        { name: "Instagram", pct: 29, foregroundMinutes: 82, backgroundMinutes: 20, hasWarning: true },
+                        { name: "LINE", pct: 10, foregroundMinutes: 44, backgroundMinutes: 15, hasWarning: true },
+                        { name: "Safari", pct: 9, foregroundMinutes: 56, backgroundMinutes: 0, hasWarning: true },
+                        { name: "Threads", pct: 8, foregroundMinutes: 45, backgroundMinutes: 10, hasWarning: true }
+                    ]
+                },
+                {
+                    dateLabel: "2026/12/10 (四)",
+                    totalUsagePct: 128,
+                    screenOnMinutes: 463, // 7時43分
+                    screenOffMinutes: 35,
+                    hasChargingDuringDay: true,
+                    networkType: "4G + 熱點",
+                    pureBatterySegments: [
+                        { timeRange: "03:00 - 14:00", hours: 11, startPct: 90, endPct: 28, note: "連續 11 小時不插電（含傳說+熱點）" }
+                    ],
+                    apps: [
+                        { name: "Instagram", pct: 36, foregroundMinutes: 102, backgroundMinutes: 18, hasWarning: true },
+                        { name: "LINE", pct: 13, foregroundMinutes: 48, backgroundMinutes: 15, hasWarning: true },
+                        { name: "傳說對決", pct: 11, foregroundMinutes: 45, backgroundMinutes: 0, hasWarning: true },
+                        { name: "TikTok", pct: 11, foregroundMinutes: 48, backgroundMinutes: 5, hasWarning: true }
+                    ]
+                }
+            ];
+
+            analyzedDays = normalizeAndCalculateDays(demoRaw);
+            renderDashboard();
+            showToast('已載入 12/4 ~ 12/10 完整七日實測數據！', 'success');
+        }
+
+        // ==========================================
+        // 匯出與複製功能
+        // ==========================================
+        function copySummaryReport() {
+            if (analyzedDays.length === 0) return;
+
+            let grandHours = 0, grandDrop = 0;
+            analyzedDays.forEach(d => { grandHours += d.totalPureHours; grandDrop += d.totalPureDrop; });
+            const avgSlope = grandHours > 0 ? (grandDrop / grandHours).toFixed(2) : '0';
+            const estHours = avgSlope > 0 ? (100 / avgSlope).toFixed(1) : '0';
+
+            const lines = [
+                `【iPhone 純電池續航診斷報告】`,
+                `• 分析天數：${analyzedDays.length} 天`,
+                `• 純電池平均掉電斜率：${avgSlope}% / 小時（預估滿電總續航 ${estHours} 小時）`,
+                `• 每日明細：`
+            ];
+
+            analyzedDays.forEach(d => {
+                lines.push(`  - ${d.dateLabel}：純電池均 ${d.dailyAvgSlope}%/hr（亮屏 ${formatMinutes(d.screenOnMinutes)} / 關屏 ${formatMinutes(d.screenOffMinutes)}）`);
+            });
+
+            const text = lines.join('\n');
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                showToast('已複製純電池診斷摘要到剪貼簿', 'success');
+            } catch (e) {
+                showToast('複製失敗，請手動選取複製', 'error');
+            }
+            document.body.removeChild(textarea);
+        }
+
+        function exportCSV() {
+            if (analyzedDays.length === 0) return;
+
+            const headers = ['日期', '總用電量(%)', '螢幕開啟(分)', '螢幕關閉(分)', '純電池總時數(hr)', '純電池總掉電(%)', '單日純電池平均斜率(%/hr)', '主要耗電App'];
+            const rows = analyzedDays.map(d => [
+                `"${d.dateLabel}"`,
+                d.totalUsagePct,
+                d.screenOnMinutes,
+                d.screenOffMinutes,
+                d.totalPureHours,
+                d.totalPureDrop,
+                d.dailyAvgSlope,
+                `"${d.apps.map(a => `${a.name}(${a.pct}%)`).join(' / ')}"`
+            ]);
+
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `iPhone純電池續航分析_${new Date().toISOString().slice(0, 10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('已匯出 CSV 分析報表', 'success');
+        }
+    </script>
+</body>
+</html>
